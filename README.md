@@ -101,5 +101,6 @@ docs/                security and build notes, screenshots
 
 ## License
 
-This repository does not currently include a license file, so no license to reuse, modify or
-redistribute the code is granted here.
+PyPass Manager is released under the [MIT License](LICENSE). The bundled word list and
+common-password list come from third parties and keep their own terms, credited in
+`app/core/wordlist.py` and `app/core/common_passwords.py`.
