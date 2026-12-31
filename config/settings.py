@@ -4,7 +4,7 @@ import os
 
 # --- Application ---
 APP_NAME = "PyPass Manager"
-APP_VERSION = "2.0.1"
+APP_VERSION = "2.0.2"
 
 # --- Paths ---
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
