@@ -3,7 +3,8 @@
 The vault is protected by a random *vault key* (a Fernet key) that encrypts
 every credential. The vault key itself is stored only in wrapped (encrypted)
 form: once under a key derived from the master password and, optionally, once
-under a key derived from the security-question answers (for recovery).
+under a key derived from all security-question answers together (for recovery).
+No per-answer hashes are kept: they would let answers be guessed one at a time.
 """
 
 import base64
@@ -26,6 +27,7 @@ from app.core.encryption import (
     unwrap_key,
     wrap_key,
 )
+from app.core.password_utils import master_password_problem
 from config import settings
 
 # Logging is configured by main.py.
@@ -49,7 +51,7 @@ SORT_COLUMNS = {
 _SORT_ORDERS = {"ASC": "ASC", "DESC": "DESC"}
 _TEXT_SORT_COLUMNS = ("service", "username")
 
-# PBKDF2 iterations for the stored master-password / security-answer hashes.
+# PBKDF2 iterations for the stored master-password hash (and legacy security-answer hashes).
 _HASH_ITERATIONS = 600_000
 
 # Settings keys that hold master-password key material.
@@ -64,6 +66,11 @@ _EMERGENCY_KEYS = (
     "emergency_created_at",
     "emergency_id",
 )
+
+# Set once old per-answer hashes have been erased and the file rebuilt without them.
+_VERIFIERS_ERASED = "answer_verifiers_erased"
+# Set when the user chose to have no security questions, so login stops offering them.
+_RECOVERY_DECLINED = "recovery_declined"
 
 
 def _b64encode(data: bytes) -> str:
@@ -97,6 +104,7 @@ class PasswordDatabase:
             if db_dir:
                 os.makedirs(db_dir, exist_ok=True)
             self._create_tables()
+            self._erase_answer_verifiers()
             logger.info("Database initialized at %s", self.db_path)
         except Exception as e:
             logger.exception("Failed to initialize database structure at %s", self.db_path)
@@ -111,6 +119,8 @@ class PasswordDatabase:
             conn = sqlite3.connect(self.db_path, timeout=10)
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA foreign_keys = ON;")
+            # Overwrite deleted content, so replaced keys and hashes don't stay in the file.
+            conn.execute("PRAGMA secure_delete = ON;")
             return conn
         except sqlite3.Error as e:
             logger.error("Database connection error: %s", e)
@@ -174,6 +184,42 @@ class PasswordDatabase:
             logger.error("Error creating DB tables: %s", e)
             raise
 
+    def _vacuum(self) -> bool:
+        """Rebuilds the file without free pages. Best effort: returns False on failure."""
+        try:
+            conn = self._get_connection()
+            try:
+                conn.execute("VACUUM")
+            finally:
+                conn.close()
+            return True
+        except sqlite3.Error as e:
+            logger.warning("VACUUM failed: %s", e)
+            return False
+
+    def _erase_answer_verifiers(self) -> None:
+        """Erases per-answer hashes stored by older versions, keeping the questions.
+
+        Skipped while there is no recovery key: those hashes are then the only check
+        before the forgot-password flow offers to erase the vault. A failure never
+        blocks opening the vault; the erase is retried next time.
+        """
+        if not self.has_recovery_key():
+            return
+        try:
+            with self._get_connection() as conn:
+                found = conn.execute(
+                    "SELECT 1 FROM security_questions WHERE hashed_answer != '' OR salt != ''"
+                ).fetchone()
+                if not found and self.get_setting(_VERIFIERS_ERASED):
+                    return
+                conn.execute("UPDATE security_questions SET hashed_answer = '', salt = ''")
+            if self._vacuum():
+                self.set_setting(_VERIFIERS_ERASED, "1")
+                logger.info("Old security-answer hashes erased.")
+        except sqlite3.Error as e:
+            logger.error("Could not erase old security-answer hashes: %s", e)
+
     # ------------------------------------------------------------------
     # Generic settings
     # ------------------------------------------------------------------
@@ -223,8 +269,10 @@ class PasswordDatabase:
             raise
 
     def _validate_master_password(self, master_password: str) -> None:
-        if not master_password or len(master_password) < settings.MIN_MASTER_PASSWORD_LENGTH:
-            raise ValueError(f"Master pwd >= {settings.MIN_MASTER_PASSWORD_LENGTH} chars.")
+        """For new master passwords only; existing ones must keep unlocking."""
+        problem = master_password_problem(master_password)
+        if problem:
+            raise ValueError(problem)
 
     def _store_master_password(self, master_password: str, vault_key: bytes) -> None:
         """Stores the master hash and the vault key wrapped under a master-derived key."""
@@ -246,7 +294,7 @@ class PasswordDatabase:
     def create_vault(self, master_password: str) -> bytes:
         """First-run setup. Returns the new vault key.
 
-        Raises ValueError if the password is too short or the settings can't be saved.
+        Raises ValueError if the password is too short or common, or the settings can't be saved.
         """
         self._validate_master_password(master_password)
         vault_key = generate_vault_key()
@@ -287,7 +335,7 @@ class PasswordDatabase:
 
     def has_recovery_key(self) -> bool:
         """True if the vault key is also wrapped under the security-question answers."""
-        return self.get_setting("vault_key_recovery") is not None
+        return bool(self.get_setting("vault_key_recovery") and self.get_setting("recovery_salt"))
 
     def wipe_vault(self) -> None:
         """Destroys all credentials, security questions and keys. Used when recovery is impossible."""
@@ -296,6 +344,12 @@ class PasswordDatabase:
             conn.execute("DELETE FROM credentials")
             conn.execute("DELETE FROM security_questions")
             conn.execute("DELETE FROM settings")
+
+    def wipe_and_create_vault(self, new_master_password: str) -> bytes:
+        """Erases everything and starts a new vault. Nothing is erased if the password is rejected."""
+        self._validate_master_password(new_master_password)
+        self.wipe_vault()
+        return self.create_vault(new_master_password)
 
     def lockout_remaining(self) -> int:
         """Seconds until another password / answer attempt is allowed (0 = allowed now)."""
@@ -371,52 +425,122 @@ class PasswordDatabase:
     def _recovery_wrapping_key(self, answers: List[str], salt: bytes) -> bytes:
         return derive_key("\x1f".join(self._normalize_answer(a) for a in answers), salt)
 
-    def set_security_question(self, question_text: str, answer: str) -> None:
-        """Stores (or replaces) one question with a salted hash of its normalized answer."""
-        if not question_text or not answer:
+    def set_security_questions(self, items: List[Dict[str, str]], vault_key: bytes) -> None:
+        """Replaces all security questions and wraps the vault key under their combined answers.
+
+        ``items`` is a list of ``{"question_text": ..., "answer": ...}`` dicts. Only the
+        questions are stored; the old setup is kept if anything fails.
+        """
+        texts = [item["question_text"] for item in items]
+        answers = [item["answer"] for item in items]
+        if not items or not all(texts) or not all(self._normalize_answer(a) for a in answers):
             raise ValueError("Question and answer cannot be empty.")
+        if len(set(texts)) != len(texts):
+            raise ValueError("Each question can only be used once.")
+
+        # Inserted in this order, so it is also the id order the recovery dialog asks them in.
         salt = generate_salt()
-        hashed_answer = self._hash_password(self._normalize_answer(answer), salt)
+        wrapped = wrap_key(vault_key, self._recovery_wrapping_key(answers, salt))
         try:
             with self._get_connection() as conn:
-                conn.execute(
-                    "INSERT OR REPLACE INTO security_questions (question_text, hashed_answer, salt) "
-                    "VALUES (?, ?, ?)",
-                    (question_text, hashed_answer, _b64encode(salt)),
+                conn.execute("DELETE FROM security_questions")
+                conn.executemany(
+                    "INSERT INTO security_questions (question_text, hashed_answer, salt) VALUES (?, '', '')",
+                    [(text,) for text in texts],
                 )
-            logger.info("Security question set: %s...", question_text[:30])
+                conn.executemany(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                    [("recovery_salt", _b64encode(salt)), ("vault_key_recovery", wrapped)],
+                )
+                conn.execute("DELETE FROM settings WHERE key = ?", (_RECOVERY_DECLINED,))
         except sqlite3.Error as e:
-            logger.error("Error setting security question '%s...': %s", question_text[:30], e)
+            logger.error("Error saving security questions: %s", e)
             raise
-
-    def set_security_questions(self, items: List[Dict[str, str]], vault_key: bytes) -> None:
-        """Replaces all security questions and wraps the vault key under their answers.
-
-        ``items`` is a list of ``{"question_text": ..., "answer": ...}`` dicts.
-        """
-        self.clear_security_questions()
-        for item in items:
-            self.set_security_question(item["question_text"], item["answer"])
-
-        # Wrap in stored-id order, which is the order the recovery dialog asks them in.
-        answer_by_text = {item["question_text"]: item["answer"] for item in items}
-        answers = [answer_by_text[q["question_text"]] for q in self.get_security_questions()]
-        salt = generate_salt()
-        self.set_setting("recovery_salt", _b64encode(salt))
-        self.set_setting("vault_key_recovery", wrap_key(vault_key, self._recovery_wrapping_key(answers, salt)))
+        self._erase_answer_verifiers()
         logger.info("Security questions and recovery key saved.")
 
     def recover_vault_key(self, answers: List[str]) -> Optional[bytes]:
-        """Answers in get_security_questions() order. Returns the vault key, or None if unavailable."""
-        wrapped = self.get_setting("vault_key_recovery")
-        salt_b64 = self.get_setting("recovery_salt")
-        if not wrapped or not salt_b64:
+        """Tries all answers together, in get_security_questions() order.
+
+        Returns the vault key, or None if they are wrong, incomplete, locked out or there
+        is no recovery key. A wrong submission counts as one failed attempt; an incomplete
+        one is not counted.
+        """
+        if not self.has_recovery_key() or not all(self._normalize_answer(a) for a in answers):
+            return None
+        if len(answers) != len(self.get_security_questions()):
+            return None
+        if self.lockout_remaining() > 0:
+            logger.warning("Recovery refused: locked out.")
             return None
         try:
-            return unwrap_key(wrapped, self._recovery_wrapping_key(answers, base64.b64decode(salt_b64)))
+            salt = _b64decode(self.get_setting("recovery_salt"))
+            vault_key = unwrap_key(
+                self.get_setting("vault_key_recovery"), self._recovery_wrapping_key(answers, salt)
+            )
         except Exception:
-            logger.error("Recovery key could not be unwrapped.")
+            logger.warning("Recovery key could not be unwrapped.")
+            self._record_failed_attempt()
             return None
+        self._clear_failed_attempts()
+        return vault_key
+
+    def verify_legacy_answers(self, answers: List[str]) -> bool:
+        """Checks answers for a vault that has questions but no recovery key.
+
+        Such a vault can't be recovered, only erased, and this check guards that. Same
+        attempt rules as recover_vault_key().
+        """
+        if self.has_recovery_key() or not all(self._normalize_answer(a) for a in answers):
+            return False
+        rows = self._legacy_answer_rows()
+        if not rows or len(answers) != len(rows):
+            return False
+        if self.lockout_remaining() > 0:
+            logger.warning("Answers refused: locked out.")
+            return False
+        # Check every answer, so timing doesn't tell which one is wrong.
+        ok = all([self._matches_legacy_hash(a, row) for a, row in zip(answers, rows)])
+        if ok:
+            self._clear_failed_attempts()
+        else:
+            self._record_failed_attempt()
+        return ok
+
+    def _legacy_answer_rows(self) -> List[Dict[str, Any]]:
+        """The questions asked by the legacy check, or [] if they have no usable hashes."""
+        n = settings.NUMBER_OF_SECURITY_QUESTIONS_TO_SET
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                "SELECT hashed_answer, salt FROM security_questions ORDER BY id LIMIT ?", (n,)
+            ).fetchall()
+        usable = len(rows) == n and all(row["hashed_answer"] and row["salt"] for row in rows)
+        return [dict(row) for row in rows] if usable else []
+
+    def _matches_legacy_hash(self, answer: str, row: Dict[str, Any]) -> bool:
+        # Normalized first; raw covers hashes stored before normalization was added.
+        salt = _b64decode(row["salt"])
+        stored = row["hashed_answer"].encode("utf-8")
+        candidates = (self._normalize_answer(answer), answer)
+        return any([
+            hmac.compare_digest(self._hash_password(c, salt).encode("utf-8"), stored) for c in candidates
+        ])
+
+    def recovery_method(self) -> Optional[str]:
+        """What the security questions can do: "recover" the vault, only "erase" it (legacy), or None."""
+        if not self.are_security_questions_set():
+            return None
+        if self.has_recovery_key():
+            return "recover"
+        return "erase" if self._legacy_answer_rows() else None
+
+    def should_offer_recovery(self) -> bool:
+        """True if security questions aren't usable for recovery and the user hasn't declined them."""
+        return self.recovery_method() != "recover" and not self.get_setting(_RECOVERY_DECLINED)
+
+    def decline_recovery(self) -> None:
+        """Remembers that the user doesn't want security questions."""
+        self.set_setting(_RECOVERY_DECLINED, "1")
 
     def get_security_questions(self) -> List[Dict[str, Any]]:
         """Returns ``[{"id", "question_text"}, ...]`` ordered by id (empty on error)."""
@@ -427,36 +551,6 @@ class PasswordDatabase:
         except sqlite3.Error as e:
             logger.error("Error retrieving security questions: %s", e)
             return []
-
-    def verify_security_answer(self, question_id: int, provided_answer: str) -> bool:
-        """Checks one answer; a wrong answer counts towards the lockout."""
-        if self.lockout_remaining() > 0:
-            logger.warning("Answer refused: locked out.")
-            return False
-        try:
-            with self._get_connection() as conn:
-                row = conn.execute(
-                    "SELECT hashed_answer, salt FROM security_questions WHERE id = ?", (question_id,)
-                ).fetchone()
-            if not row:
-                logger.warning("No security question for ID: %s", question_id)
-                return False
-            stored = row["hashed_answer"].encode("utf-8")
-            salt_bytes = _b64decode(row["salt"])
-            # Normalized first; raw fallback covers hashes stored before normalization was added.
-            candidates = [self._normalize_answer(provided_answer)]
-            if provided_answer != candidates[0]:
-                candidates.append(provided_answer)
-            ok = any(
-                hmac.compare_digest(self._hash_password(c, salt_bytes).encode("utf-8"), stored)
-                for c in candidates
-            )
-        except Exception:
-            logger.exception("Error verifying security answer ID %s", question_id)
-            return False
-        if not ok:
-            self._record_failed_attempt()
-        return ok
 
     def are_security_questions_set(self) -> bool:
         """True if at least NUMBER_OF_SECURITY_QUESTIONS_TO_SET questions are stored."""
@@ -469,9 +563,16 @@ class PasswordDatabase:
             with self._get_connection() as conn:
                 conn.execute("DELETE FROM security_questions")
                 conn.execute("DELETE FROM settings WHERE key IN ('vault_key_recovery', 'recovery_salt')")
-            logger.info("All security questions cleared.")
         except sqlite3.Error as e:
             logger.error("Error clearing security questions: %s", e)
+            raise
+        self._vacuum()
+        logger.info("All security questions cleared.")
+
+    def disable_recovery(self) -> None:
+        """Turns security-question recovery off and stops offering it."""
+        self.clear_security_questions()
+        self.decline_recovery()
 
     # ------------------------------------------------------------------
     # Emergency access (Shamir shares held by trustees)

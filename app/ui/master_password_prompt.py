@@ -6,6 +6,7 @@ from typing import List, Optional
 
 import customtkinter as ctk
 
+from app.core.password_utils import master_password_problem
 from config import settings
 from app.ui.widgets import (DIALOG_WIDTH, CARD_PAD, dialog_card, dialog_header, labeled_field,
                             password_entry, caps_label, status_label, bind_caps_lock_warning,
@@ -98,13 +99,13 @@ class MasterPasswordPrompt(_MaskedFieldsDialog):
 
 
 class ChangeMasterPasswordDialog(_MaskedFieldsDialog):
-    """Returns [current, new] from get_input(); the new password is length- and match-checked."""
+    """Returns [current, new] from get_input(); the new password is strength- and match-checked."""
 
     def __init__(self, parent):
         super().__init__(parent, "Change Master Password", "Change master password",
                          ["Current master password", "New master password", "Confirm new password"],
-                         description=(f"Use at least {settings.MIN_MASTER_PASSWORD_LENGTH} characters. "
-                                      "Your stored passwords stay encrypted and intact."),
+                         description=(f"Use at least {settings.MIN_MASTER_PASSWORD_LENGTH} characters and avoid "
+                                      "common passwords. Your stored passwords stay encrypted and intact."),
                          action_text="Change password")
 
     def _validate(self, values: List[str]) -> Optional[str]:
@@ -113,11 +114,9 @@ class ChangeMasterPasswordDialog(_MaskedFieldsDialog):
             return "All fields are required."
         if new != confirm:
             return "New passwords do not match."
-        if len(new) < settings.MIN_MASTER_PASSWORD_LENGTH:
-            return f"Minimum {settings.MIN_MASTER_PASSWORD_LENGTH} characters."
         if new == current:
             return "New password must differ from the current one."
-        return None
+        return master_password_problem(new)
 
     def _submit(self, event=None):
         super()._submit(event)

@@ -25,6 +25,7 @@ LOG_LEVEL = "INFO"
 THEME = "Dark"
 COLOR_SCHEME = os.path.join(STYLE_DIR, "graphite.json")
 CLIPBOARD_TIMEOUT = 15000  # ms before a copied password is cleared
+VIEW_PASSWORD_TIMEOUT_MS = 15000  # ms before the "view password" dialog closes itself
 AUTOLOCK_TIMEOUT_MS = 5 * 60 * 1000  # lock the vault after 5 minutes of inactivity
 
 # Show website logos. Only the domain is requested (from the site itself, then
@@ -33,7 +34,7 @@ FETCH_FAVICONS = True
 FAVICON_DIR = os.path.join(DATA_DIR, "favicons")
 
 # --- Security ---
-MIN_MASTER_PASSWORD_LENGTH = 8
+MIN_MASTER_PASSWORD_LENGTH = 12  # for new master passwords; older, shorter ones still unlock
 
 PREDEFINED_SECURITY_QUESTIONS = [
     "What was the name of your first pet?",

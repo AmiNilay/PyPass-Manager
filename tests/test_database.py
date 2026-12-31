@@ -1,12 +1,10 @@
-"""Schema migrations, credential CRUD and security-answer checks."""
+"""Schema migrations, credential CRUD and settings."""
 
-import base64
 import sqlite3
 
 import pytest
 
 from app.core.database import PasswordDatabase
-from app.core.encryption import generate_salt
 
 OLD_SCHEMA = (
     "CREATE TABLE credentials (id INTEGER PRIMARY KEY AUTOINCREMENT, service TEXT NOT NULL, "
@@ -112,31 +110,6 @@ def test_delete(db):
     db.add_credential("s", "u", b"\x01")
     db.delete_credential(1)
     assert db.get_credential_by_id(1) is None
-
-
-def test_security_answer_case_insensitive(db):
-    db.set_security_question("Q1?", "  Fluffy   Cat ")
-    qid = db.get_security_questions()[0]["id"]
-    assert db.verify_security_answer(qid, "fluffy cat")
-    assert db.verify_security_answer(qid, "FLUFFY  CAT")
-
-
-def test_security_answer_legacy_raw_hash(db):
-    salt = generate_salt()
-    with db._get_connection() as conn:
-        conn.execute(
-            "INSERT INTO security_questions (question_text, hashed_answer, salt) VALUES (?, ?, ?)",
-            ("Q2?", db._hash_password("Rex Dog", salt), base64.b64encode(salt).decode()),
-        )
-    qid = db.get_security_questions()[0]["id"]
-    assert db.verify_security_answer(qid, "Rex Dog")
-
-
-def test_wrong_answer_records_single_failure(db):
-    db.set_security_question("Q?", "right")
-    qid = db.get_security_questions()[0]["id"]
-    assert not db.verify_security_answer(qid, "Wrong Thing")
-    assert db.get_setting("failed_attempts") == "1"
 
 
 def test_normalize_answer():

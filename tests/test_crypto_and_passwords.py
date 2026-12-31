@@ -63,10 +63,15 @@ def test_wrap_unwrap():
         ("abc", 0, "Very Weak"),
         ("abcdefgh", 0, "Very Weak"),
         ("abcdefgH", 1, "Weak"),
-        ("abcdefH1", 2, "Moderate"),
-        ("abcdefghijH1", 3, "Strong"),
-        ("abcdefghiH1!", 4, "Very Strong"),
-        ("abcdefghijklmnopqrstuvwxyz", 2, "Moderate"),
+        ("tkqvbmH7", 2, "Moderate"),
+        ("tkqvbmzwrxH7", 3, "Strong"),
+        ("tkqvbmzwrH7!", 4, "Very Strong"),
+        ("tkqvbmzwrxnclyhgdjfpsaue", 2, "Moderate"),
+        # Sequences and common passwords are Weak at best, whatever their length or variety.
+        ("abcdefghijH1", 1, "Weak"),
+        ("abcdefghijklmnopqrstuvwxyz", 1, "Weak"),
+        ("P@ssw0rd", 1, "Weak"),
+        ("P@ssw0rd1234!", 1, "Weak"),
     ],
 )
 def test_check_password_strength(password, score, text):
@@ -102,8 +107,8 @@ def test_generate_password_classes_and_ambiguous():
 
 
 def test_generate_passphrase():
-    phrase = pg.generate_passphrase(words=4, capitalize=True, include_number=True, separator="-")
-    parts = phrase.split("-")
+    phrase = pg.generate_passphrase(words=4, capitalize=True, include_number=True, separator=" ")
+    parts = phrase.split(" ")  # not "-": a few EFF words contain a hyphen
     assert len(parts) == 4
     assert all(p[0].isupper() for p in parts)
     assert sum(p[-1].isdigit() for p in parts) == 1

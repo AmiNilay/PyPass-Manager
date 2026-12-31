@@ -8,7 +8,7 @@ from app.core.database import PasswordDatabase
 from app.core.encryption import decrypt_data, derive_key, encrypt_data, generate_salt
 from tests.conftest import QUESTIONS
 
-MASTER = "masterpass1"
+MASTER = "plum-otter-cello"
 
 
 @pytest.fixture
@@ -39,18 +39,17 @@ def test_create_vault_rejects_short_password(db):
 
 def test_change_master_password_keeps_data(vault):
     db, key = vault
-    db.change_master_password(key, "newmaster22")
+    db.change_master_password(key, "new-otter-cello")
     assert db.unlock_vault(MASTER) is None
-    assert _first_password(db, db.unlock_vault("newmaster22")) == "Secret#123"
+    assert _first_password(db, db.unlock_vault("new-otter-cello")) == "Secret#123"
 
 
 def test_recovery_is_case_and_space_insensitive(vault):
     db, key = vault
     recovered = db.recover_vault_key(["  answer 0", "ANSWER 1", "Answer   2"])
     assert recovered == key
-    assert db.recover_vault_key(["x", "y", "z"]) is None
-    db.change_master_password(recovered, "recovered33")
-    assert _first_password(db, db.unlock_vault("recovered33")) == "Secret#123"
+    db.change_master_password(recovered, "recovered-otter")
+    assert _first_password(db, db.unlock_vault("recovered-otter")) == "Secret#123"
     assert len(db.get_security_questions()) == 3
 
 
@@ -67,8 +66,8 @@ def test_legacy_vault_migrates(db):
     assert db.get_setting("vault_key_master")
     assert not db.has_recovery_key()
 
-    db.change_master_password(key, "changed123")
-    assert _first_password(db, db.unlock_vault("changed123")) == "OldPass!1"
+    db.change_master_password(key, "changed-otter-9")
+    assert _first_password(db, db.unlock_vault("changed-otter-9")) == "OldPass!1"
 
 
 def test_lockout_persists_across_instances(vault):

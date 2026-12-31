@@ -18,12 +18,12 @@ and **cryptographic emergency access** (Shamir's Secret Sharing).
 
 ### Core
 - **Encrypted vault.** All passwords and notes are encrypted with a random vault key (Fernet: AES-128-CBC + HMAC-SHA256).
-- **Master password** with PBKDF2-SHA256 key derivation (480,000 iterations), and lockout with exponential backoff after repeated failures.
+- **Master password** with PBKDF2-SHA256 key derivation (480,000 iterations), a 12-character minimum for new ones, a check against common passwords, and lockout with exponential backoff after repeated failures.
 - **Change or recover your master password without losing data.** The vault key is re-wrapped and credentials are never re-encrypted.
-- **Security-question recovery.** Answers ignore capitals and extra spaces.
+- **Optional security-question recovery.** All answers are checked together and no answer hashes are stored. Answers that others can guess weaken the vault; Emergency Access is stronger. With neither set up, a forgotten master password can't be recovered.
 - **Auto-lock** after 5 minutes of inactivity. While locked, the window is hidden and the key and decrypted data are wiped from memory.
 - **Clipboard auto-clear** after 15 seconds. It only clears if the clipboard still holds what the app copied.
-- **Password generator** with a length slider from 8 to 64, character options, an "avoid ambiguous characters" option and a passphrase mode. All randomness comes from `secrets`.
+- **Password generator** with a length slider from 8 to 64, character options, an "avoid ambiguous characters" option and a passphrase mode that uses the 7,776-word EFF large wordlist. All randomness comes from `secrets`.
 - **Website logos** for every item. If no URL is saved, the logo is matched from the service name ("Amazon" → amazon.com). Logos are cached on disk.
 - **Search** across name, username, website and encrypted notes, with sorting and favorites.
 
@@ -139,7 +139,7 @@ security answers ─PBKDF2──► recovery key ─────unwraps──┤
 K-of-N Shamir shares ──────► emergency key ───unwraps──┼──► vault key ──Fernet──► passwords & notes
 ```
 
-- One random **vault key** encrypts all data. It is stored three times, each copy wrapped by a different key.
+- One random **vault key** encrypts all data. It is stored up to three times, each copy wrapped by a different key.
   That's why changing or recovering the master password never re-encrypts or loses your data.
 - The master password is verified against a separate PBKDF2 hash. Failed attempts trigger a lockout
   (5 free attempts, then 30 s doubling up to 15 min), which survives restarts.
