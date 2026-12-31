@@ -2,6 +2,7 @@
 
 import math
 import re
+import string
 from typing import Optional, Tuple
 
 from app.core.common_passwords import COMMON_PASSWORDS
@@ -111,6 +112,19 @@ def master_password_problem(password: str) -> Optional[str]:
     return None
 
 
+def _addition_bits(password: str, words: set) -> float:
+    """Credit for what a generated passphrase (one separator, at most one digit) never has."""
+    rest = password.lower()
+    for word in sorted(words, key=len, reverse=True):   # some words contain a hyphen
+        rest = rest.replace(word, "")
+    digits = _collapse_sequences("".join(re.findall(r"\d", rest)))     # 123 counts as one
+    symbols = set(re.findall(r"\D", rest))
+    bits = max(len(digits) - 1, 0) * math.log2(10)
+    if len(symbols) > 1:    # mixed separators, or a symbol besides the separator
+        bits += len(symbols) * math.log2(len(string.punctuation))
+    return bits
+
+
 def _passphrase_bits(password: str) -> Optional[float]:
     """Entropy of a word-list passphrase as the generator makes them, or None if it isn't one."""
     tokens = re.findall(r"[a-z]+", password.lower())
@@ -133,11 +147,12 @@ def _passphrase_bits(password: str) -> Optional[float]:
             return None
     unique = set(words)
     pool = LEGACY_WORDLIST if unique <= _LEGACY_WORDS else WORDLIST
-    return len(unique) * math.log2(len(pool))
+    return len(unique) * math.log2(len(pool)) + _addition_bits(password, unique)
 
 
 def check_password_strength(password: str) -> Tuple[int, str, str]:
-    """Rates a password by length and character variety, or a passphrase by its word count.
+    """Rates a password by length and character variety, or a passphrase by its word count
+    plus any digits and symbols the generator wouldn't have added.
 
     Common passwords and simple variations of them are never better than Weak.
 

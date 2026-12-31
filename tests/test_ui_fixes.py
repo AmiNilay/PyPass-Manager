@@ -8,6 +8,7 @@ import pytest
 
 from app.core.password_utils import check_password_strength
 from app.ui import main_window, password_generator
+from app.ui.emergency_dialogs import EmergencyRecoveryDialog
 from app.ui.lock_screen import LockScreen
 from app.ui.login_window import LoginWindow
 from app.ui.main_window import CredentialDialog, MainWindow, browser_url
@@ -103,3 +104,42 @@ def test_new_or_changed_password_still_follows_the_rules(monkeypatch, initial_pa
 
 def test_short_password_is_still_rated_weak():
     assert check_password_strength("Ab1!xyz")[0] < 3      # the vault list badges anything below 3 as Weak
+
+
+@pytest.fixture
+def hidden_root():
+    """A withdrawn root: widgets report their requested size without anything being shown."""
+    root = ctk.CTk()
+    root.withdraw()
+    yield root
+    root.destroy()
+
+
+def test_security_tiles_move_to_two_rows_instead_of_clipping(monkeypatch, hidden_root):
+    handlers = []
+    monkeypatch.setattr(ctk.CTkFrame, "bind", lambda self, _sequence, func, add=True: handlers.append(func))
+    container = ctk.CTkFrame(hidden_root)
+    MainWindow._build_metric_tiles(container, MainWindow._security_stats([]))
+    hidden_root.update_idletasks()
+    cards = container.winfo_children()[0]
+    tiles = [w for w in cards.winfo_children() if isinstance(w, main_window.StatCard)]
+    widest = max(tile.winfo_reqwidth() for tile in tiles)
+    one_row = 6 * (widest + cards._apply_widget_scaling(12))
+
+    for width, rows in ((one_row, [0] * 6), (one_row - 1, [0, 0, 0, 1, 1, 1]), (one_row, [0] * 6)):
+        handlers[0](SimpleNamespace(width=width))
+        assert [tile.grid_info()["row"] for tile in tiles] == rows
+    # Three across fit the content area of the narrowest window
+    assert 3 * widest < cards._apply_widget_scaling(1000 - main_window.SIDEBAR_WIDTH - 100)
+
+
+def test_three_entered_shares_fit_the_recovery_list(hidden_root):
+    frame = ctk.CTkFrame(hidden_root)
+    dialog = SimpleNamespace(list_frame=frame, rows=[], ROW_WIDTH=EmergencyRecoveryDialog.ROW_WIDTH,
+                             _validate_row=lambda i: None, _recover=lambda: None)
+    for _ in range(3):
+        EmergencyRecoveryDialog._add_row(dialog, focus=False)
+    for _, message in dialog.rows:
+        message.configure(text="✓  Valid · share 1 of 5")
+    hidden_root.update_idletasks()
+    assert frame.winfo_reqheight() <= frame._apply_widget_scaling(EmergencyRecoveryDialog.LIST_HEIGHT)
