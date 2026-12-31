@@ -110,8 +110,8 @@ the breach check (network mocked) and phishing detection. To also hit the live H
    ```bash
    "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\PyPassManager.iss
    ```
-   This creates `installer\Output\PyPass-Manager-Setup-2.0.0.exe`, a single-file installer with Start-menu and desktop shortcuts and an uninstaller.
-4. **Publish it.** Create a GitHub Release (for example tag `v2.0.0`) and attach the setup `.exe`.
+   This creates `installer\Output\PyPass-Manager-Setup-2.0.1.exe`, a single-file installer with Start-menu and desktop shortcuts and an uninstaller.
+4. **Publish it.** Create a GitHub Release (for example tag `v2.0.1`) and attach the setup `.exe`.
 
 ### Automated releases (GitHub Actions)
 

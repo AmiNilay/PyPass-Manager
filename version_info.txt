@@ -2,8 +2,8 @@
 # Keep filevers/prodvers and the strings in sync with APP_VERSION in config/settings.py.
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(2, 0, 0, 0),
-    prodvers=(2, 0, 0, 0),
+    filevers=(2, 0, 1, 0),
+    prodvers=(2, 0, 1, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -16,12 +16,12 @@ VSVersionInfo(
       StringTable('040904B0', [
         StringStruct('CompanyName', 'Nilay Naha'),
         StringStruct('FileDescription', 'PyPass Manager'),
-        StringStruct('FileVersion', '2.0.0'),
+        StringStruct('FileVersion', '2.0.1'),
         StringStruct('InternalName', 'PyPass Manager'),
         StringStruct('LegalCopyright', 'Copyright (c) 2026 Nilay Naha'),
         StringStruct('OriginalFilename', 'PyPass Manager.exe'),
         StringStruct('ProductName', 'PyPass Manager'),
-        StringStruct('ProductVersion', '2.0.0'),
+        StringStruct('ProductVersion', '2.0.1'),
       ])
     ]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])

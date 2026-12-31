@@ -10,7 +10,7 @@
 #define MyAppName "PyPass Manager"
 ; CI overrides the version with: ISCC /DMyAppVersion=<tag version>
 #ifndef MyAppVersion
-  #define MyAppVersion "2.0.0"
+  #define MyAppVersion "2.0.1"
 #endif
 #define MyAppPublisher "Nilay Naha"
 #define MyAppURL "https://github.com/AmiNilay/PyPass-Manager"
