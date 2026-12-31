@@ -307,6 +307,16 @@ class PasswordGeneratorWindow(ctk.CTkToplevel):
         text = self._current
         if not text:
             return
+        # The vault window's timer outlives this dialog, so the password can still be pasted
+        # after closing it; it is still cleared on timeout, lock and exit.
+        vault_copy = getattr(self.master, "_copy_to_clipboard", None)
+        if vault_copy is not None:
+            if vault_copy(text, "Password"):
+                self._flash(f"Copied — clipboard clears in {settings.CLIPBOARD_TIMEOUT // 1000}s",
+                            settings.CLIPBOARD_TIMEOUT)
+            else:
+                self._flash("Couldn't copy to the clipboard.")
+            return
         try:
             pyperclip.copy(text)
             self._copied_value = text

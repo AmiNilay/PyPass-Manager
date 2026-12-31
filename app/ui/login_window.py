@@ -142,6 +142,9 @@ class LoginWindow(ctk.CTkToplevel):
         return f"Too many attempts. Try again in {wait}s." if wait else ""
 
     def _perform_action(self, event=None):
+        # A second Enter/click queued while the password was being hashed must not open another vault window
+        if self.vault_key is not None or self._main_window_launched:
+            return
         self._set_status("")
         password = self.password_entry.get()
         if not password:
