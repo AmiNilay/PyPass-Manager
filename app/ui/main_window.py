@@ -495,7 +495,8 @@ class MainWindow(ctk.CTkToplevel):
             self._clear_security_view()
             release_grab(self)
             self.withdraw()
-            self.lock_screen = LockScreen(master=self, db=self.db, unlock_callback=self._unlock_application)
+            self.lock_screen = LockScreen(master=self, db=self.db, unlock_callback=self._unlock_application,
+                                          quit_callback=self._on_closing)
         except Exception as e:
             logging.error(f"Auto-lock error: {e}")
 
@@ -1894,13 +1895,15 @@ class CredentialDialog(ctk.CTkToplevel):
             self.focus()
             return
 
+        # Password rules apply to new or changed passwords; a saved one may predate them
+        unchanged = password == self.initial_password
         checks = password_policy_checks(password)
-        if not checks['length']:
+        if not unchanged and not checks['length']:
             messagebox.showwarning("Too Short", "Password must be at least 8 characters long.", parent=self)
             self.lift()
             self.focus()
             return
-        if not all(checks.values()):
+        if not unchanged and not all(checks.values()):
             missing = [name for key, name in (('upper', "uppercase letter"), ('lower', "lowercase letter"),
                                               ('digit', "number"), ('special', "symbol"))
                        if not checks[key]]
