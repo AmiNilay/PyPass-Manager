@@ -10,6 +10,7 @@ import customtkinter as ctk
 
 from config import settings
 from app.core.database import PasswordDatabase
+from app.core.password_utils import master_password_problem
 from app.ui.theme import (DANGER, DANGER_SOFT, ACCENT_SOFT, TEXT_SECONDARY, FONT_SMALL,
                           BUTTON_RADIUS, BTN_DANGER)
 from app.ui.widgets import (DIALOG_WIDTH, CARD_PAD, dialog_card, dialog_header, dialog_buttons,
@@ -42,8 +43,8 @@ class ResetMasterPasswordDialog(ctk.CTkToplevel):
     def _create_widgets(self):
         main = dialog_card(self)
         dialog_header(main, "Set a new master password",
-                      f"Use at least {settings.MIN_MASTER_PASSWORD_LENGTH} characters. "
-                      "You'll use it to unlock your vault from now on.")
+                      f"Use at least {settings.MIN_MASTER_PASSWORD_LENGTH} characters and avoid "
+                      "common passwords. You'll use it to unlock your vault from now on.")
 
         # Notice banner: neutral when data is kept, danger when the vault must be erased
         if self.vault_key:
@@ -92,8 +93,9 @@ class ResetMasterPasswordDialog(ctk.CTkToplevel):
         if new != confirm:
             self._set_status("Passwords do not match.")
             return
-        if len(new) < settings.MIN_MASTER_PASSWORD_LENGTH:
-            self._set_status(f"Minimum {settings.MIN_MASTER_PASSWORD_LENGTH} characters.")
+        problem = master_password_problem(new)
+        if problem:
+            self._set_status(problem)
             return
         try:
             if self.vault_key:
@@ -108,11 +110,10 @@ class ResetMasterPasswordDialog(ctk.CTkToplevel):
                                            "with this master password?",
                                            icon='warning', parent=self):
                     return
-                self.db.wipe_vault()
-                self.db.create_vault(new)
+                self.db.wipe_and_create_vault(new)
                 messagebox.showwarning("Vault Erased",
                                        "A new, empty vault was created.\n"
-                                       "You will set up security questions after logging in.",
+                                       "You can set up recovery after logging in.",
                                        parent=self)
             release_grab(self)
             self.destroy()

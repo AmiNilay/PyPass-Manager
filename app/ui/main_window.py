@@ -26,6 +26,7 @@ from app.ui.lock_screen import LockScreen
 from app.ui.master_password_prompt import MasterPasswordPrompt, ChangeMasterPasswordDialog
 from app.ui.password_generator import PasswordGeneratorWindow
 from app.ui.security_questions_setup_dialog import SecurityQuestionsSetupDialog
+from app.ui.view_password_dialog import ViewPasswordDialog
 from app.ui.theme import (BG, SIDEBAR, SURFACE, SURFACE_HOVER, SURFACE_ACTIVE, BORDER, BORDER_STRONG,
                           ACCENT, SECONDARY, SUCCESS, DANGER, DANGER_SOFT,
                           TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED, TEXT_ON_ACCENT,
@@ -1381,10 +1382,11 @@ class MainWindow(ctk.CTkToplevel):
         except Exception as e:
             messagebox.showerror("Error", f"Could not toggle favorite:\n{e}", parent=self)
 
-    def _copy_to_clipboard(self, text, label):
+    def _copy_to_clipboard(self, text, label) -> bool:
+        """Copies text and schedules the clipboard clear. Returns False if nothing was copied."""
         if not text:
             self._set_status(f"{label} is empty.", 3000)
-            return
+            return False
         try:
             if self.clipboard_clear_job:
                 self.after_cancel(self.clipboard_clear_job)
@@ -1393,8 +1395,10 @@ class MainWindow(ctk.CTkToplevel):
             timeout_s = settings.CLIPBOARD_TIMEOUT // 1000
             self._set_status(f"{label} copied to clipboard  ·  clears in {timeout_s}s", settings.CLIPBOARD_TIMEOUT)
             self.clipboard_clear_job = self.after(settings.CLIPBOARD_TIMEOUT, self._clear_clipboard)
+            return True
         except Exception as e:
             self._set_status(f"Copy failed: {e}", 3000)
+            return False
 
     def _clear_clipboard(self):
         try:
@@ -1439,15 +1443,21 @@ class MainWindow(ctk.CTkToplevel):
         release_grab(self)
         try:
             entered = MasterPasswordPrompt(self, heading="Enter Master Password to view").get_password()
+            if entered:
+                self._verify_and_show_password(cid, entered)
         finally:
-            self.after(50, self.grab_set)
-        if not entered:
-            return
+            # Only after the view dialog is gone, or this window would take its grab
+            if self.winfo_exists():
+                self.after(50, self.grab_set)
+
+    def _verify_and_show_password(self, cid, entered: str):
         try:
             if self.db.verify_master_password(entered):
                 password = self._decrypt_password(cid)
                 if password is not None:
-                    messagebox.showinfo(f"Password — {self.current_credentials[cid]['service']}", password, parent=self)
+                    dialog = ViewPasswordDialog(self, self.current_credentials[cid]['service'], password,
+                                                lambda: self._copy_to_clipboard(password, "Password"))
+                    self.wait_window(dialog)
                 else:
                     messagebox.showwarning("Unavailable", "Password could not be decrypted.", parent=self)
             else:
@@ -1779,7 +1789,8 @@ class CredentialDialog(ctk.CTkToplevel):
                     text=f"✓ {self._rule_texts[key]}" if passed else self._rule_texts[key],
                     text_color=SUCCESS if passed else TEXT_MUTED)
 
-        score = sum(checks.values())
+        # Character variety alone overrates passwords like P@ssw0rd
+        score = min(sum(checks.values()), check_password_strength(pw)[0] + 1)
         # Any earlier breach result belonged to a different password
         self._breach_token += 1
         if hasattr(self, 'breach_link') and self.breach_link.winfo_exists():

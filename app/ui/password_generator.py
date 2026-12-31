@@ -14,6 +14,7 @@ import pyperclip
 
 from config import settings
 from app.core.password_utils import check_password_strength
+from app.core.wordlist import WORDLIST
 from app.ui.theme import (
     BG, SURFACE, SURFACE_HOVER, SURFACE_ACTIVE, BORDER, ACCENT, SECONDARY, SUCCESS, DANGER,
     TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED, TEXT_ON_ACCENT, INPUT_BG,
@@ -38,25 +39,6 @@ LOWER = string.ascii_lowercase
 DIGITS = string.digits
 SYMBOLS = "!@#$%^&*()_+-=[]{}|;:,.<>?"
 AMBIGUOUS = set("Il1O0")
-
-# ~200 short, common, unambiguous English words for passphrases.
-WORDLIST = (
-    "able acid aged also area army away baby back ball band bank base bath bear beat "
-    "bell belt best bird blue boat body bold bone book born boss both bowl bulk burn "
-    "bush busy cake calm camp card care cart case cash cast cell chat chef chip city "
-    "clay club coal coat code cold cook cool copy core corn cost crew crop cube cure "
-    "dark data dawn deal deck deep deer desk dial dish dock door dove draw drum duck "
-    "dust duty each earn east easy edge exit face fact fair farm fast fern file film "
-    "fine fire firm fish flag flat foam fold food fork form fort frog fuel gate gear "
-    "gift glad glow goal gold golf good grid grow gulf hall hand harp hawk head heat "
-    "herb hero hill hint home hope horn host idea inch iron jade jazz join jump keen "
-    "kept kind king kite knee lake lamp land lane leaf lens lift lime line link lion "
-    "list loaf lock loft loud lucky lunar maple march mango metal mint moon moss nest "
-    "noble north ocean olive orbit panda paper pearl piano pilot plum polar quiet "
-    "radar raven river robin rocket royal ruby salad sand scout shell silk solar "
-    "spark stone storm sugar swift table tiger toast topaz tower trail tulip urban "
-    "valley velvet violet water whale willow winter yacht zebra"
-).split()
 
 
 def _filter(chars: str, avoid_ambiguous: bool) -> str:
@@ -87,7 +69,7 @@ def generate_strong_password(length: int) -> str:
 
 def generate_passphrase(words: int = DEFAULT_WORDS, capitalize: bool = True,
                         include_number: bool = True, separator: str = WORD_SEPARATOR) -> str:
-    """Diceware-style passphrase from the built-in word list."""
+    """Diceware-style passphrase from the EFF large word list."""
     words = max(MIN_WORDS, min(int(words), MAX_WORDS))
     picked = [secrets.choice(WORDLIST) for _ in range(words)]
     if capitalize:

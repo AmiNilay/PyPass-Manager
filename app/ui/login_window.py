@@ -5,13 +5,13 @@ the forgot-password (recovery/reset) flow before handing over to MainWindow.
 """
 import logging
 from tkinter import messagebox
-from typing import List
+from typing import Optional
 
 import customtkinter as ctk
 
 from config import settings
 from app.core.database import PasswordDatabase
-from app.core.password_utils import check_password_strength
+from app.core.password_utils import check_password_strength, master_password_problem
 from app.ui.theme import (BG, BORDER, ACCENT, SUCCESS, SECONDARY, DANGER, TEXT_MUTED,
                           FONT_SMALL, PAD_X, INPUT_HEIGHT, BTN_PRIMARY, BTN_GHOST)
 from app.ui.widgets import (FIELD_WIDTH, brand_header, security_footer, labeled_field,
@@ -92,7 +92,7 @@ class LoginWindow(ctk.CTkToplevel):
 
             ctk.CTkLabel(body,
                          text=f"At least {settings.MIN_MASTER_PASSWORD_LENGTH} characters. A long passphrase "
-                              "is easiest to remember. You'll set up recovery questions next.",
+                              "is easiest to remember; common passwords are not accepted.",
                          font=FONT_SMALL, text_color=TEXT_MUTED, wraplength=FIELD_WIDTH,
                          justify="left", anchor="w").pack(fill="x", pady=(10, 0))
 
@@ -155,12 +155,13 @@ class LoginWindow(ctk.CTkToplevel):
             if password != confirm:
                 self._set_status("Passwords do not match.")
                 return
-            if len(password) < settings.MIN_MASTER_PASSWORD_LENGTH:
-                self._set_status(f"Minimum {settings.MIN_MASTER_PASSWORD_LENGTH} characters.")
+            problem = master_password_problem(password)
+            if problem:
+                self._set_status(problem)
                 return
             try:
                 self.vault_key = self.db.create_vault(password)
-                messagebox.showinfo("Next Step", "Master password set!\nNow set up security questions.",
+                messagebox.showinfo("Next Step", "Master password set!\nNext, you can add optional security questions.",
                                     parent=self)
                 self._open_security_questions_setup()
             except ValueError as ve:
@@ -182,12 +183,8 @@ class LoginWindow(ctk.CTkToplevel):
                 self._set_status(self._lockout_message() or "Incorrect master password.")
                 return
             self.vault_key = vault_key
-            if not self.db.are_security_questions_set() or not self.db.has_recovery_key():
-                # Vaults created before recovery keys existed need their questions saved again
-                messagebox.showwarning("Setup Required",
-                                       "Please set up security questions.\n"
-                                       "They let you recover your vault if you forget the master password.",
-                                       parent=self)
+            if self.db.should_offer_recovery():
+                # Also reached by vaults whose questions predate recovery keys and must be saved again
                 self._open_security_questions_setup()
             else:
                 self._login_successful(vault_key)
@@ -206,6 +203,10 @@ class LoginWindow(ctk.CTkToplevel):
     def _security_questions_setup_cancelled(self):
         # The vault is already created/unlocked; skipping questions just leaves recovery unavailable
         if self.vault_key:
+            try:
+                self.db.decline_recovery()
+            except Exception:
+                logging.exception("Could not save the recovery choice.")
             self._login_successful(self.vault_key)
         else:
             self.deiconify_and_focus()
@@ -237,8 +238,14 @@ class LoginWindow(ctk.CTkToplevel):
                 self.destroy()
 
     def _forgot_password_action(self):
-        if not self.db.are_security_questions_set():
-            messagebox.showwarning("Not Available", "Security questions not set up.", parent=self)
+        if self.db.recovery_method() is None:
+            if self._emergency_status() is not None:
+                message = "Choose \"Use emergency kit\" to recover your vault with your trustees' shares."
+            else:
+                message = ("Emergency Access isn't set up either, so a forgotten master password "
+                           "can't be recovered.")
+            messagebox.showwarning("Not Available", f"This vault has no security questions.\n\n{message}",
+                                   parent=self)
             return
         if self._lockout_message():
             self._set_status(self._lockout_message())
@@ -246,9 +253,8 @@ class LoginWindow(ctk.CTkToplevel):
         PasswordRecoveryDialog(master=self.master, db=self.db,
                                success_callback=self._on_security_questions_verified)
 
-    def _on_security_questions_verified(self, answers: List[str]):
+    def _on_security_questions_verified(self, vault_key: Optional[bytes]):
         # None when the vault predates recovery keys; the reset dialog then offers a wipe
-        vault_key = self.db.recover_vault_key(answers)
         ResetMasterPasswordDialog(master=self.master, db=self.db, vault_key=vault_key,
                                   success_callback=self._on_master_password_reset)
 

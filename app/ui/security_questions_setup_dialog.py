@@ -1,6 +1,6 @@
 # password_manager/app/ui/security_questions_setup_dialog.py
 """
-Dialog for choosing and answering the security questions used for vault recovery.
+Dialog for choosing, replacing or turning off the optional security questions used for vault recovery.
 """
 import logging
 from tkinter import messagebox
@@ -9,13 +9,16 @@ import customtkinter as ctk
 
 from config import settings
 from app.core.database import PasswordDatabase
-from app.ui.theme import (SURFACE_ACTIVE, BORDER_STRONG, TEXT_PRIMARY, INPUT_BG, FONT_BODY,
-                          BUTTON_RADIUS, INPUT_HEIGHT, ENTRY_STYLE)
-from app.ui.widgets import (dialog_card, dialog_header, dialog_buttons, caption_label,
-                            status_label, center_over, release_grab)
+from app.ui.master_password_prompt import MasterPasswordPrompt
+from app.ui.theme import (SURFACE_ACTIVE, BORDER_STRONG, TEXT_PRIMARY, TEXT_SECONDARY, INPUT_BG,
+                          ACCENT_SOFT, FONT_BODY, FONT_SMALL, BUTTON_RADIUS, INPUT_HEIGHT, BTN_DANGER)
+from app.ui.widgets import (dialog_card, dialog_header, dialog_buttons,
+                            password_entry, status_label, center_over, release_grab)
 
 SQ_WIDTH = 420                      # content width inside the card
 PLACEHOLDER_Q = "Select a question..."
+NO_RECOVERY_WARNING = ("Without security questions or an Emergency Access kit, a forgotten master "
+                       "password cannot be recovered and your vault is lost.")
 
 
 class SecurityQuestionsSetupDialog(ctk.CTkToplevel):
@@ -28,9 +31,11 @@ class SecurityQuestionsSetupDialog(ctk.CTkToplevel):
         self.parent_window = parent
         # Replacing existing questions: closing without saving keeps the old ones
         try:
-            self.replacing_existing = bool(self.db.are_security_questions_set())
+            method = self.db.recovery_method()
         except Exception:
-            self.replacing_existing = False
+            method = None
+        self.replacing_existing = method == "recover"
+        self.can_turn_off = method is not None
         # A transient of a withdrawn window is hidden too (LoginWindow withdraws itself first)
         try:
             if parent is not None and parent.winfo_viewable():
@@ -56,9 +61,10 @@ class SecurityQuestionsSetupDialog(ctk.CTkToplevel):
                                                 "Your existing security questions will be kept.",
                                                 parent=self)
             else:
-                confirmed = messagebox.askyesno("Confirm Close",
-                                                "Security questions not saved. Close anyway?\n"
-                                                "You won't be able to recover your password.",
+                confirmed = messagebox.askyesno("Continue without security questions?",
+                                                f"{NO_RECOVERY_WARNING}\n\n"
+                                                "You can set them up later from the sidebar.\n"
+                                                "Continue without them?",
                                                 icon='warning', parent=self)
             if confirmed:
                 release_grab(self)
@@ -72,15 +78,21 @@ class SecurityQuestionsSetupDialog(ctk.CTkToplevel):
     def _create_widgets(self):
         main = dialog_card(self)
         n = settings.NUMBER_OF_SECURITY_QUESTIONS_TO_SET
-        dialog_header(main, "Set up account recovery",
-                      f"Choose and answer {n} security questions. If you forget your master "
-                      "password, these let you regain access. Capitalisation and extra spaces "
-                      "don't matter.", wrap=SQ_WIDTH)
+        dialog_header(main, "Security questions (optional)",
+                      f"Choose and answer {n} questions. If you forget your master password, all "
+                      f"{n} answers together let you set a new one. Capitalisation and extra "
+                      "spaces don't matter.", wrap=SQ_WIDTH)
+        banner = ctk.CTkFrame(main, fg_color=ACCENT_SOFT, corner_radius=BUTTON_RADIUS)
+        banner.pack(fill="x", pady=(10, 0))
+        ctk.CTkLabel(banner, text="Answers that others can guess or look up weaken your vault, so "
+                                  "made-up answers are safer. Emergency Access is a stronger option. "
+                                  + NO_RECOVERY_WARNING,
+                     font=FONT_SMALL, text_color=TEXT_SECONDARY, wraplength=SQ_WIDTH - 24,
+                     justify="left", anchor="w").pack(fill="x", padx=12, pady=8)
 
         question_options = [PLACEHOLDER_Q] + settings.PREDEFINED_SECURITY_QUESTIONS
 
         for i in range(n):
-            caption_label(main, f"Question {i + 1}").pack(fill="x", pady=(14, 6))
             q_var = ctk.StringVar(value=question_options[0])
             q_menu = ctk.CTkOptionMenu(main, variable=q_var, values=question_options,
                                        width=SQ_WIDTH, height=INPUT_HEIGHT, font=FONT_BODY,
@@ -88,16 +100,51 @@ class SecurityQuestionsSetupDialog(ctk.CTkToplevel):
                                        button_color=SURFACE_ACTIVE, button_hover_color=BORDER_STRONG,
                                        text_color=TEXT_PRIMARY, corner_radius=BUTTON_RADIUS,
                                        dynamic_resizing=False)
-            q_menu.pack(fill="x")
-            ans_entry = ctk.CTkEntry(main, placeholder_text="Your answer (min. 4 characters)",
-                                     **{**ENTRY_STYLE, "width": SQ_WIDTH})
+            q_menu.pack(fill="x", pady=(14, 0))
+            ans_entry = password_entry(main, "Your answer (min. 4 characters)", width=SQ_WIDTH)
             ans_entry.pack(fill="x", pady=(8, 0))
             self.questions_widgets.append((q_var, ans_entry, q_menu))
 
         self.status_label = status_label(main, wrap=SQ_WIDTH)
         self.status_label.pack(fill="x", pady=(10, 0))
-        dialog_buttons(main, "Save questions", self._save_questions, self._on_closing_warning,
-                       cancel_text="Skip" if not self.replacing_existing else "Cancel")
+        _, save_btn = dialog_buttons(main, "Save questions", self._save_questions, self._on_closing_warning,
+                                     cancel_text="Skip" if not self.replacing_existing else "Cancel")
+        if self.can_turn_off:
+            ctk.CTkButton(save_btn.master, text="Turn off", command=self._turn_off,
+                          **{**BTN_DANGER, "width": 96}).pack(side="left")
+
+    def _turn_off(self):
+        """Removes the questions and the recovery key after checking the master password."""
+        release_grab(self)
+        try:
+            entered = MasterPasswordPrompt(self, heading="Turn off security questions").get_password()
+        finally:
+            if self.winfo_exists():     # gone if the vault auto-locked meanwhile
+                self.grab_set()
+        if not entered or not self.winfo_exists():
+            return
+        try:
+            if not self.db.verify_master_password(entered):
+                wait = self.db.lockout_remaining()
+                self.status_label.configure(
+                    text=f"Too many attempts. Try again in {wait}s." if wait else "Incorrect master password.")
+                return
+            if not messagebox.askyesno("Turn off security questions?",
+                                       "Your questions and the recovery key they protect will be deleted.\n\n"
+                                       f"{NO_RECOVERY_WARNING}\n\nTurn off security questions?",
+                                       icon="warning", parent=self) or not self.winfo_exists():
+                return
+            self.db.disable_recovery()
+        except Exception as e:
+            logging.exception("Failed to turn off security questions.")
+            messagebox.showerror("Error", f"Could not turn off security questions:\n{e}", parent=self)
+            return
+        if not self.winfo_exists():
+            return
+        release_grab(self)
+        self.destroy()
+        if hasattr(self.parent_window, '_security_questions_setup_cancelled'):
+            self.parent_window._security_questions_setup_cancelled()
 
     def _save_questions(self):
         questions_data = []
