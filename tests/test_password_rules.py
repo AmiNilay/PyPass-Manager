@@ -51,6 +51,28 @@ def test_generated_passphrases_are_recognised():
         assert check_password_strength(pg.generate_passphrase(8))[0] >= 3
 
 
+@pytest.mark.parametrize("password", [
+    "Harbor?Willow38-Moss", "Harbor_Willow-Moss42", "Harbor-Willow!Moss72", "Harbor?Willow-Moss5!",
+])
+def test_additions_to_a_passphrase_are_credited(password):
+    assert check_password_strength(password)[1] == "Moderate"
+
+
+@pytest.mark.parametrize("password", [
+    "Harbor-Willow3-Moss", "Harbor Willow3 Moss", "harbor.willow.moss", "Harbor--Willow3--Moss",
+    "Yo-yo T-shirt3 Drop-down", "Harbor-Willow123-Moss", "Harbor?Willow-Moss",
+])
+def test_generator_format_and_trivial_additions_stay_weak(password):
+    assert check_password_strength(password)[1] == "Weak"
+
+
+@pytest.mark.parametrize("separator", ["-", " ", ".", "_"])
+def test_generated_three_word_passphrases_stay_weak(separator):
+    for _ in range(100):
+        phrase = pg.generate_passphrase(3, separator=separator)
+        assert check_password_strength(phrase)[0] <= 1, phrase
+
+
 # --- common passwords ---
 
 @pytest.mark.parametrize("password", [

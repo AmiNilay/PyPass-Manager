@@ -1113,9 +1113,22 @@ class MainWindow(ctk.CTkToplevel):
             ("Older than 180d", old, SECONDARY if old else TEXT_PRIMARY, "Not rotated recently"),
             ("Missing URL", no_url, TEXT_SECONDARY if no_url else TEXT_PRIMARY, "No website saved"),
         ]
-        for i, (title, value, color, hint) in enumerate(tiles):
-            cards.grid_columnconfigure(i, weight=1, uniform="tiles")
-            StatCard(cards, title, value, color, hint).grid(row=0, column=i, padx=6, pady=8, sticky="ew")
+        stat_cards = [StatCard(cards, *tile) for tile in tiles]
+
+        def arrange(columns):
+            for i, card in enumerate(stat_cards):
+                used = i < columns
+                cards.grid_columnconfigure(i, weight=1 if used else 0, uniform="tiles" if used else "")
+                card.grid(row=i // columns, column=i % columns, padx=6, pady=8, sticky="ew")
+
+        def fit(event):
+            # Two rows of three once a single row would clip the widest tile's text
+            widest = max(card.winfo_reqwidth() for card in stat_cards)
+            one_row = len(stat_cards) * (widest + cards._apply_widget_scaling(12))
+            arrange(len(stat_cards) if event.width >= one_row else 3)
+
+        arrange(len(stat_cards))
+        cards.bind("<Configure>", fit)
 
     def _build_recommendations(self, container, stats: Dict[str, int]):
         """Card listing actionable tips derived from the security stats."""

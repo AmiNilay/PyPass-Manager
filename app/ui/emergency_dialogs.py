@@ -467,6 +467,7 @@ class EmergencyRecoveryDialog(ctk.CTkToplevel):
     """Combines trustee shares; calls success_callback(vault_key) when they unlock the vault."""
 
     ROW_WIDTH = SETUP_WIDTH - 2 * CARD_PAD - 60
+    LIST_HEIGHT = 320       # three shares and their status lines without scrolling
 
     def __init__(self, master, db: PasswordDatabase, success_callback: Callable[[bytes], None]):
         super().__init__(master)
@@ -501,7 +502,7 @@ class EmergencyRecoveryDialog(ctk.CTkToplevel):
             desc = "Enter the trustee shares. Dashes, spaces and letter case don't matter."
         dialog_header(main, "Recover with emergency kit", desc, wrap=CONTENT_WRAP)
 
-        self.list_frame = ctk.CTkScrollableFrame(main, fg_color=SURFACE, height=290,
+        self.list_frame = ctk.CTkScrollableFrame(main, fg_color=SURFACE, height=self.LIST_HEIGHT,
                                                  width=self.ROW_WIDTH + 20)
         self.list_frame.pack(fill="x", pady=(4, 0))
 
