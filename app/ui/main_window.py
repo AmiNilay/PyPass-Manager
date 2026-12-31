@@ -108,6 +108,12 @@ def _domain_of(url: str) -> str:
         return ""
 
 
+def browser_url(url: str) -> str:
+    """Adds https:// to a saved address without a scheme, which Windows would treat as a file name."""
+    url = url.strip()
+    return url if "://" in url else f"https://{url}"
+
+
 def run_in_thread(widget, work, on_done, on_progress=None, poll_ms: int = 100) -> None:
     """Runs work(report) in a daemon thread and delivers results on the Tk thread.
 
@@ -895,7 +901,7 @@ class MainWindow(ctk.CTkToplevel):
         sub.grid(row=1, column=1, sticky="nw", pady=(0, 11))
         if url:
             name.configure(cursor="hand2")
-            name.bind("<Button-1>", lambda e, u=url: webbrowser.open(u))
+            name.bind("<Button-1>", lambda e, u=url: webbrowser.open(browser_url(u)))
             Tooltip(name, f"Open {url}")
 
         badges = ctk.CTkFrame(row, fg_color="transparent", width=1, height=1)
